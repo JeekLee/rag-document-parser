@@ -110,6 +110,11 @@ token-budget chunking subdivides it as needed. If even one row or indivisible
 unit cannot fit, the planner is skipped and local fallback preserves its
 evidence with an `agentic_plan_input_budget_exceeded` warning.
 
+When evidence units share a section, the chunk source keeps the generated
+`section: ...` prefix at the start and at section transitions, without repeating
+it for every paragraph. Each new chunk retains its initial context. Literal
+`section:` lines in the body and the original evidence units remain unchanged.
+
 The chunker targets 800 source tokens and uses a maximum of 2,048 by default
 (`target_tokens_per_chunk` / `max_tokens_per_chunk`). Counts use `cl100k_base`
 when `tiktoken` is available, otherwise a local estimate; they are not the

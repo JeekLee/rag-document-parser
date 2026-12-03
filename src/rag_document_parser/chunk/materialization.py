@@ -10,6 +10,7 @@ from typing import Any
 
 from ..models import Evidence, EvidenceItem, EvidenceUnit, RagChunk, SourceEvidence, StructuredTableContent
 from .evidence_projection import column_label, table_source_text
+from .source_text import join_source_parts
 
 
 @dataclass(frozen=True)
@@ -101,8 +102,7 @@ def _materialize_window(
             _register_assignment(unit, normalized, next_full_assigned, next_row_ranges)
             chunk_units.append(unit)
             evidence_items.append(evidence_item)
-            if source_text:
-                source_parts.append(source_text)
+            source_parts.append(source_text)
             normalized_ops.append(normalized)
 
         context_unit_ids, context_warnings = _context_unit_ids(
@@ -749,7 +749,7 @@ def _chunk_from_items(
     *,
     plan_warnings: list[dict[str, Any]] | None = None,
 ) -> RagChunk:
-    source_text = "\n\n".join(source_parts)
+    source_text = join_source_parts(zip(source_parts, evidence_items, strict=True))
     source_unit_ids = unique_strings([unit.id for unit in units])
     title = plan.get("title") if isinstance(plan.get("title"), str) else ""
     summary = plan.get("summary") if isinstance(plan.get("summary"), str) else ""
