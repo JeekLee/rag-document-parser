@@ -33,6 +33,7 @@ from .planning_prompt import (
     json_messages as _json_messages,
 )
 from .planning_budget import PlanInputBudget, PlanningWindow
+from .source_text import join_source_parts
 from .table_fragmentation import split_oversized_row
 from .tokens import count_tokens as _llm_token_count
 
@@ -133,7 +134,7 @@ class EvidenceUnitAgenticChunker:
                 for window, result in zip(planned_windows, results)
             ]
 
-        chunks = self._merge_window_boundaries(results)
+        chunks = self._merge_window_boundaries(results, {unit.id: unit for unit in units})
         chunks = _improve_chunk_boundaries(
             chunks,
             units,
@@ -201,7 +202,9 @@ class EvidenceUnitAgenticChunker:
         )
         return [item.model_dump(exclude_none=True) for item in response.chunks]
 
-    def _merge_window_boundaries(self, results: list[_WindowResult]) -> list[RagChunk]:
+    def _merge_window_boundaries(
+        self, results: list[_WindowResult], units_by_id: dict[str, EvidenceUnit],
+    ) -> list[RagChunk]:
         if not results:
             return []
         if len(results) == 1 or (
@@ -245,6 +248,7 @@ class EvidenceUnitAgenticChunker:
                             next_chunks.pop(0),
                             decision,
                             self._max_units,
+                            units_by_id,
                         )
             chunks.extend(next_chunks)
             previous_result = result
@@ -354,12 +358,11 @@ def _merge_adjacent_chunks(
     right: RagChunk,
     decision: Any,
     max_units_per_chunk: int,
+    units_by_id: dict[str, EvidenceUnit],
 ) -> RagChunk:
     decision = decision if isinstance(decision, Mapping) else {}
     evidence_items = [*left.evidence.items, *right.evidence.items]
-    source_text = "\n\n".join(
-        text for text in [left.source.text, right.source.text] if text
-    )
+    source_text = _source_text_from_evidence_items(evidence_items, units_by_id)
     source_unit_ids = _unique(
         [
             *_strings(left.metadata.get("source_unit_ids")),
@@ -535,7 +538,8 @@ def _coalesce_fallback_text_fragments(
                     merged = part
                 else:
                     merged = _merge_adjacent_chunks(
-                        merged, part, {"reason": "short fallback text under a shared heading"}, max_units
+                        merged, part, {"reason": "short fallback text under a shared heading"},
+                        max_units, units_by_id,
                     )
             result.append(merged)
         run.clear()
@@ -619,7 +623,9 @@ def _join_table_row_boundaries(
         )
         is_heading = _is_section_heading_band(table, left_rows[-1], right_rows[0])
         warning_type = "agentic_table_heading_boundary_joined" if is_heading else "agentic_rowspan_boundary_joined"
-        merged = _merge_adjacent_chunks(left, right, {"reason": "shared table row group"}, max_units)
+        merged = _merge_adjacent_chunks(
+            left, right, {"reason": "shared table row group"}, max_units, units_by_id,
+        )
         merged = _rebuild_chunk_from_items(
             merged, [*left.evidence.items[:-1], joined, *right.evidence.items[1:]],
             units_by_id, max_units_per_chunk=max_units, regenerate_text_fields=True,
@@ -1322,12 +1328,7 @@ def _table_pending_source_text(
     context_items: list[EvidenceItem],
     units_by_id: dict[str, EvidenceUnit],
 ) -> str:
-    source_parts = [
-        source_text
-        for context_item in context_items
-        if (source_text := _source_text_for_evidence_item(context_item, units_by_id))
-    ]
-    return "\n\n".join(source_parts)
+    return _source_text_from_evidence_items(context_items, units_by_id)
 
 
 def _compact_table_columns(columns: Any) -> str:
@@ -1448,12 +1449,10 @@ def _rebuild_chunk_from_items(
 ) -> RagChunk:
     source_unit_ids = _item_source_unit_ids(evidence_items)
     chunk_units = [units_by_id[unit_id] for unit_id in source_unit_ids if unit_id in units_by_id]
-    source_parts = [
-        source_text
-        for item in evidence_items
-        if (source_text := _source_text_for_evidence_item(item, units_by_id))
-    ]
-    source_text = source_text_override if source_text_override is not None else "\n\n".join(source_parts)
+    source_text = (
+        source_text_override if source_text_override is not None
+        else _source_text_from_evidence_items(evidence_items, units_by_id)
+    )
 
     if regenerate_text_fields:
         title = _fallback_title_from_text(source_text)
@@ -1560,6 +1559,14 @@ def _operations_from_evidence_items(items: list[EvidenceItem]) -> list[dict[str,
         for unit_id in unit_ids:
             operations.append({"unit_id": unit_id, "action": "include"})
     return operations
+
+
+def _source_text_from_evidence_items(
+    items: list[EvidenceItem], units_by_id: dict[str, EvidenceUnit],
+) -> str:
+    return join_source_parts(
+        (_source_text_for_evidence_item(item, units_by_id), item) for item in items
+    )
 
 
 def _source_text_for_evidence_item(
