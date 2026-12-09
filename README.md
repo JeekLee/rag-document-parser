@@ -2,7 +2,7 @@
 
 RAG-ready document parser for producing source-preserving evidence units,
 structured evidence payloads, and final retrieval chunks from HTML, HWP, HWPX,
-XLSX, and PDF documents.
+XLS, XLSX, and PDF documents.
 
 The parser is not a Markdown converter. Its primary output is a typed evidence
 contract that downstream systems can use for indexing, retrieval, LLM grounding,
@@ -193,6 +193,7 @@ Built-in parser suffixes:
 - `.html`, `.htm`: HTML backend.
 - `.hwpx`: HWPX backend.
 - `.hwp`: HWP5 backend.
+- `.xls`: legacy Excel OLE2 BIFF5/BIFF8 workbook backend.
 - `.xlsx`: Excel workbook backend.
 - `.pdf`: PDF backend.
 
@@ -208,6 +209,7 @@ Current extraction behavior by format:
 | HTML | yes | yes | yes | embedded data URI images | no | no |
 | HWPX | yes | yes | yes | yes | yes | optional `ocr_fn` fallback |
 | HWP5 | yes | yes | yes | yes | yes | optional `ocr_fn` fallback |
+| XLS | yes | yes | no | no | no | no |
 | XLSX | yes | yes | no | no | no | no |
 | PDF | yes | yes | yes | yes | vector/fallback diagrams | local or vision OCR |
 
@@ -279,6 +281,10 @@ src/rag_document_parser/
         text.py
         source_projection.py
         document_assembly.py
+      xls/
+        backend.py
+        workbook_validation.py
+        worksheet.py
       xlsx/
         backend.py
         package_validation.py
@@ -333,6 +339,8 @@ Key boundaries:
 - `evidence_unit_extraction/formats/hwpx/`: package/BinData reading, XML text,
   table and diagram construction, source projection, and document/OCR assembly
   behind a thin backend.
+- `evidence_unit_extraction/formats/xls/`: OLE/BIFF validation and an `xlrd`
+  worksheet adapter that reuses Excel region detection and evidence building.
 - `evidence_unit_extraction/formats/xlsx/`: workbook orchestration separated
   from package validation, worksheet parsing, region detection, and table
   source-text projection.
@@ -389,6 +397,7 @@ Install only the format dependencies you need:
 
 ```bash
 uv sync --extra hwp5
+uv sync --extra xls
 uv sync --extra xlsx
 uv sync --extra pdf
 uv sync --extra pdf-ocr
@@ -408,6 +417,49 @@ pytesseract/pdf2image OCR fallback is used.
 `xlsx` installs `openpyxl` for workbook reading, `defusedxml` for hardened XML
 parsing, and Pillow so embedded images can be detected and reported as
 unsupported instead of being silently dropped by the workbook reader.
+
+## XLS
+
+Install `pip install "rag-document-parser[xls]"` for the optional `xlrd` and
+`olefile` readers. This extra does not require `openpyxl` or the `xlsx` extra.
+Use the public parser with `suffix=".xls"` (case-insensitive), or the backend:
+
+```python
+from pathlib import Path
+
+from rag_document_parser import XlsBackend
+
+document = XlsBackend().parse(Path("workbook.xls").read_bytes(), ".xls")
+```
+
+OLE2 BIFF5/BIFF8 workbooks use the same sheet-region detection, header
+heuristics, structured table schema, and source projection as XLSX. Sheet
+names, cell/range coordinates, merged spans, multi-row headers, and hidden
+sheet/row/column metadata are preserved. Hidden content is included by default;
+set `include_hidden_sheets=False` to skip hidden sheets with a quality warning.
+Numeric, boolean, error, date/time, percentage, and zero-padded values use the
+same display conversion as XLSX. This is not a complete Excel display renderer.
+
+Formulas are never evaluated. Only saved results are read, which may be stale;
+formula expressions are unavailable in this backend. An empty or unavailable
+result produces `xls_formula_cache_empty` (including a count and up to 20 cell
+addresses per sheet); a legitimate empty result cannot be distinguished from a
+missing cache. No replacement value or expression is invented.
+
+Before loading sheets, OLE stream checks distinguish `Workbook`/`Book` from
+HWP's `FileHeader`; BIFF preflight bounds sheet counts, stored cells, ragged-row
+allocation, merges, and hyperlink expansion, including hidden sheets.
+`XlsBackend` exposes `max_file_bytes` (256 MiB), `max_worksheets` (256), and
+`max_cells` (1,000,000). The cell limit also applies to the total area of
+represented regions. Limit violations and malformed files raise `ValueError`.
+
+Charts, images/drawing objects, and macros are not extracted or executed and
+produce `xls_*_unsupported` quality warnings when identified. Encrypted
+workbooks return no units and a high-severity `xls_encrypted_unsupported`
+warning. HTML or SpreadsheetML XML renamed to `.xls`, raw BIFF streams, BIFF2–4,
+`.xlsb`, and `.xlsm` are unsupported; use the format's proper backend or convert
+the file first. File size/cell limits can be tightened for public uploads and
+combined with process memory/time limits.
 
 ## XLSX
 
@@ -444,7 +496,8 @@ footprints, hyperlink ranges, and comment-linked cells.
 `max_cells`, and `max_worksheets` for deployment-specific limits. For hostile
 public uploads, combine conservative values with process memory/time limits.
 
-Legacy `.xls`, binary `.xlsb`, macro-enabled `.xlsm`, charts, drawings, and
+Use `XlsBackend` and the `xls` extra for legacy `.xls`. Binary `.xlsb`,
+macro-enabled `.xlsm`, charts, drawings, and
 images are not extracted by this backend. Charts/images that the reader can
 identify are reported through quality warnings.
 

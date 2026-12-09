@@ -8,6 +8,7 @@ from .evidence_unit_extraction.formats.html import HtmlBackend
 from .evidence_unit_extraction.formats.hwpx import HwpxBackend
 from .evidence_unit_extraction.formats.pdf import PdfBackend
 from .evidence_unit_extraction.formats.xlsx import XlsxBackend
+from .evidence_unit_extraction.formats.xls import XlsBackend
 from .llm import (
     GeminiLlmConfig,
     GemmaLlmConfig,
@@ -76,6 +77,7 @@ __all__ = [
     "PendingAsset",
     "PdfBackend",
     "XlsxBackend",
+    "XlsBackend",
     "QwenLlmConfig",
     "ParseResult",
     "QualityWarning",

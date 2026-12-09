@@ -6,6 +6,7 @@ from .formats.html import HtmlBackend
 from .formats.hwpx import HwpxBackend
 from .formats.pdf import PdfBackend
 from .formats.xlsx import XlsxBackend
+from .formats.xls import XlsBackend
 
 
 def default_backends() -> dict[str, DocumentBackend]:
@@ -14,6 +15,7 @@ def default_backends() -> dict[str, DocumentBackend]:
     hwpx_backend = HwpxBackend()
     pdf_backend = PdfBackend()
     xlsx_backend = XlsxBackend()
+    xls_backend = XlsBackend()
     return {
         ".hwp": hwp5_backend,
         ".html": html_backend,
@@ -21,4 +23,5 @@ def default_backends() -> dict[str, DocumentBackend]:
         ".hwpx": hwpx_backend,
         ".pdf": pdf_backend,
         ".xlsx": xlsx_backend,
+        ".xls": xls_backend,
     }
