@@ -28,7 +28,7 @@ _table_source_text = _XLSX_TABLE_SOURCE_PROJECTOR.project
 
 @dataclass(frozen=True)
 class XlsxWorksheetParser:
-    """Converts a loaded worksheet pair into canonical evidence units."""
+    """Builds Excel evidence from worksheets or dependency-free read adapters."""
 
     max_cells: int
     max_tables: int
@@ -308,7 +308,7 @@ def _parse_worksheet(
         state.represented_cells += region.area
         if state.represented_cells > max_cells:
             raise ValueError(
-                "XLSX workbook contains too many cells in represented ranges: "
+                "Excel workbook contains too many cells in represented ranges: "
                 f"{state.represented_cells} > {max_cells}"
             )
         if declared_table is not None:
@@ -458,7 +458,7 @@ def _worksheet_merges(
         represented += merged.area
         if represented > max_cells:
             raise ValueError(
-                "XLSX worksheet contains merged ranges that exceed the cell limit"
+                "Excel worksheet contains merged ranges that exceed the cell limit"
             )
         for row in range(merged.min_row, merged.max_row + 1):
             for column in range(merged.min_col, merged.max_col + 1):
@@ -478,7 +478,7 @@ def _occupied_positions(
             continue
         occupied.add((int(cell.row), int(cell.column)))
         if len(occupied) > max_cells:
-            raise ValueError("XLSX worksheet contains too many occupied cells")
+            raise ValueError("Excel worksheet contains too many occupied cells")
     for merged in merges:
         anchor = worksheet.cell(row=merged.min_row, column=merged.min_col)
         if not _cell_has_content(anchor):
@@ -487,7 +487,7 @@ def _occupied_positions(
             for column in range(merged.min_col, merged.max_col + 1):
                 occupied.add((row, column))
                 if len(occupied) > max_cells:
-                    raise ValueError("XLSX worksheet contains too many occupied cells")
+                    raise ValueError("Excel worksheet contains too many occupied cells")
     return occupied
 
 
@@ -1046,7 +1046,7 @@ def _row_profile(
         total += 1
         if bool(cell.font.bold):
             bold += 1
-        if cell.data_type == "f":
+        if cell.data_type == "f" or getattr(cell, "is_formula", False):
             formulas += 1
             non_strings += 1
         elif _is_text_value(cell.value):

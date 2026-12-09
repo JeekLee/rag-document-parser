@@ -65,6 +65,10 @@ for one document format:
   diagram construction, source projection, and document/OCR assembly.
 - `xlsx/`: package validation, workbook loading, worksheet interpretation,
   region detection, and source projection.
+- `xls/`: OLE2/BIFF5/BIFF8 preflight and lazy workbook loading. Its independent
+  cell/worksheet read model adapts `xlrd` values, styles, merges, and visibility
+  to the existing Excel worksheet parser in `xlsx/`, sharing region detection
+  and the canonical evidence contract without importing `openpyxl`.
 - `pdf/`: page orchestration, embedded images, vector diagrams, OCR parsing,
   segment processing, table extraction and normalization, and source
   projection.
