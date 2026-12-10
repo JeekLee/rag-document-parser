@@ -49,6 +49,12 @@ document-format implementation.
 - `chunk/` owns format-independent planning, validation, materialization,
   boundary handling, token accounting, and final enrichment.
 
+Planning row windows carry table-specific references to adjacent prose outside
+the planner payload. Restoring original rows attaches these references to table
+evidence; source projection and final splitting resolve them without duplicating
+primary evidence. Context stays scoped to its table across boundary merges,
+counts toward final chunk budgets, and reaches enrichment through `source_text`.
+
 Application orchestration may depend on contracts and ports, but it must not
 contain format parsing rules or provider-specific network code.
 

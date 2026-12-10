@@ -110,6 +110,17 @@ token-budget chunking subdivides it as needed. If even one row or indivisible
 unit cannot fit, the planner is skipped and local fallback preserves its
 evidence with an `agentic_plan_input_budget_exceeded` warning.
 
+When a table is split into planning row windows, consecutive text units directly
+before it in the same section remain context for every row window and final
+table fragment. A section change, another table, or a non-text unit ends that
+association. The explanation is included in each fragment's source (and final
+enrichment input), while its primary evidence is emitted only once.
+`context_unit_ids` records references not already present as primary evidence;
+table items retain their own `table_context_unit_ids` through merges and splits.
+These references do not expand planning requests. Repeated text is counted
+toward final chunk sizes; context that cannot fit is preserved with a size
+warning.
+
 When evidence units share a section, the chunk source keeps the generated
 `section: ...` prefix at the start and at section transitions, without repeating
 it for every paragraph. Each new chunk retains its initial context. Literal
