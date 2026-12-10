@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel
@@ -30,6 +30,7 @@ def planning_request_text(prompt: str, response_model: type[BaseModel]) -> str:
 class PlanningWindow:
     units: list[EvidenceUnit]
     input_tokens: int
+    table_context_unit_ids: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,7 @@ class PlanInputBudget:
         No window contains two views with the same original unit ID.
         """
         result: list[PlanningWindow] = []
+        table_contexts = _preceding_table_contexts(units)
 
         def split_window(window: list[EvidenceUnit]) -> None:
             count = self.plan_tokens(window)
@@ -80,7 +82,10 @@ class PlanInputBudget:
                     view = _table_view(unit, rows[start:end], index)
                     tokens = self.plan_tokens([view])
                     if tokens <= self.max_tokens or end - start == 1:
-                        result.append(PlanningWindow([view], tokens))
+                        result.append(PlanningWindow(
+                            [view], tokens,
+                            {unit.id: table_contexts.get(unit.id, ())},
+                        ))
                     else:
                         middle = (start + end) // 2
                         split_rows(start, middle)
@@ -93,6 +98,33 @@ class PlanInputBudget:
         for start in range(0, len(units), window_size):
             split_window(units[start:start + window_size])
         return result
+
+
+def _preceding_table_contexts(units: list[EvidenceUnit]) -> dict[str, tuple[str, ...]]:
+    """Retain adjacent prose in the same section as a table's source context.
+
+    References travel outside the planner payload: the prose remains primary
+    evidence exactly once, and planning request sizes are unchanged. A table,
+    non-text unit, or section change ends the run; context cannot flow through
+    one table into another.
+    """
+    result: dict[str, tuple[str, ...]] = {}
+    pending: list[str] = []
+    previous_section: Any = None
+    for unit in units:
+        common = unit.metadata.get("common", {})
+        section = common.get("section_path", []) if isinstance(common, Mapping) else []
+        if section != previous_section:
+            pending = []
+        previous_section = section
+        if unit.type == "text":
+            if isinstance(unit.content, str) and unit.content.strip():
+                pending.append(unit.id)
+        else:
+            if unit.format == "structured_table" and pending:
+                result[unit.id] = tuple(pending)
+            pending = []
+    return result
 
 
 def _table_view(unit: EvidenceUnit, rows: list[Any], index: TableRowIndex) -> EvidenceUnit:

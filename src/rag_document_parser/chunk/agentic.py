@@ -130,7 +130,10 @@ class EvidenceUnitAgenticChunker:
             originals = {unit.id: unit for unit in units}
             indexes: dict[str, TableRowIndex] = {}
             results = [
-                _restore_planning_rows(result, window.units, originals, indexes, self._max_units)
+                _restore_planning_rows(
+                    result, window.units, originals, indexes, self._max_units,
+                    window.table_context_unit_ids,
+                )
                 for window, result in zip(planned_windows, results)
             ]
 
@@ -286,6 +289,7 @@ def _restore_planning_rows(
     originals: dict[str, EvidenceUnit],
     indexes: dict[str, TableRowIndex],
     max_units: int,
+    table_contexts: dict[str, tuple[str, ...]],
 ) -> _WindowResult:
     """Materialize row views from original evidence, never from clipped spans."""
     views = {unit.id: unit for unit in window if PLAN_ROW_RANGES in unit.metadata}
@@ -309,6 +313,7 @@ def _restore_planning_rows(
                 "strategy": "input_budget_rows",
                 "row_ranges": views[unit_id].metadata[PLAN_ROW_RANGES],
             }
+            metadata["table_context_unit_ids"] = list(table_contexts.get(unit_id, ()))
             if "table" in originals[unit_id].metadata:
                 metadata["table"] = originals[unit_id].metadata["table"]
             items.append(EvidenceItem(
@@ -318,6 +323,7 @@ def _restore_planning_rows(
             ))
         rebuilt = _rebuild_chunk_from_items(
             chunk, items, originals, max_units_per_chunk=max_units,
+            regenerate_text_fields=any(_table_context_unit_ids(item, originals) for item in items),
         )
         rebuilt.metadata.pop(PLAN_ROW_RANGES, None)
         chunks.append(rebuilt)
@@ -914,12 +920,18 @@ def _split_large_table_chunk(
             row_index = TableRowIndex(item.content)
         first_rows = _table_row_groups(item.content)[0]
         first_table_text = _table_split_source_text(
-            item, _table_context_text(item, [], units_by_id), first_rows,
+            item, _table_context_text(
+                item, [], units_by_id,
+                exclude_unit_ids=set(_item_source_unit_ids(pending_context_items)),
+            ), first_rows,
             row_index=row_index,
         )
         if len(first_rows) > 1 and _llm_token_count(first_table_text) > max_tokens_per_chunk:
             first_table_text = _table_split_source_text(
-                item, _table_context_text(item, [], units_by_id), first_rows[:1],
+                item, _table_context_text(
+                    item, [], units_by_id,
+                    exclude_unit_ids=set(_item_source_unit_ids(pending_context_items)),
+                ), first_rows[:1],
                 row_index=row_index,
             )
         pending_groups = _pending_groups_before_table(
@@ -1078,7 +1090,10 @@ def _split_table_item_by_rows(
     if row_index is None:
         row_index = TableRowIndex(table)
     repeated_context_text = _table_context_text(item, context_items, units_by_id)
-    first_context_text = _table_context_text(item, [], units_by_id)
+    first_context_text = _table_context_text(
+        item, [], units_by_id,
+        exclude_unit_ids=set(_item_source_unit_ids(context_items)),
+    )
     first_source_prefix_text = _table_pending_source_text(context_items, units_by_id)
     current_rows: list[dict[str, Any]] = []
     splits: list[_TableRowSplit] = []
@@ -1297,12 +1312,23 @@ def _table_context_text(
     item: EvidenceItem,
     context_items: list[EvidenceItem],
     units_by_id: dict[str, EvidenceUnit],
+    *,
+    exclude_unit_ids: set[str] | None = None,
 ) -> str:
-    context_parts = [
-        _normalize_space(_item_plain_text(context_item, units_by_id))
-        for context_item in context_items
-        if context_item.type == "text"
-    ]
+    referenced_ids = _table_context_unit_ids(item, units_by_id)
+    if "table_context_unit_ids" in item.metadata:
+        # A merged planning chunk can also contain prose for another table.
+        # Only repeat the context attached to this original table's row views.
+        excluded = exclude_unit_ids or set()
+        context_parts = [
+            _normalize_space(str(units_by_id[unit_id].content))
+            for unit_id in referenced_ids if unit_id not in excluded
+        ]
+    else:
+        context_parts = [
+            _normalize_space(_item_plain_text(context_item, units_by_id))
+            for context_item in context_items if context_item.type == "text"
+        ]
     source_unit_ids = list(item.source_unit_ids)
     if len(source_unit_ids) == 1 and source_unit_ids[0] in units_by_id:
         unit = units_by_id[source_unit_ids[0]]
@@ -1322,6 +1348,18 @@ def _table_context_text(
         context_parts.append(compact_columns)
 
     return " | ".join(_unique([part for part in context_parts if part]))
+
+
+def _table_context_unit_ids(
+    item: EvidenceItem, units_by_id: dict[str, EvidenceUnit],
+) -> list[str]:
+    if item.format != "structured_table":
+        return []
+    return _unique([
+        unit_id for unit_id in _strings(item.metadata.get("table_context_unit_ids"))
+        if unit_id in units_by_id and units_by_id[unit_id].type == "text"
+        and isinstance(units_by_id[unit_id].content, str)
+    ])
 
 
 def _table_pending_source_text(
@@ -1468,9 +1506,18 @@ def _rebuild_chunk_from_items(
     metadata = dict(original.metadata)
     metadata["source_unit_ids"] = source_unit_ids
     metadata["source_units"] = _source_units(chunk_units)
+    previous_table_context = {
+        unit_id for item in original.evidence.items
+        for unit_id in _table_context_unit_ids(item, units_by_id)
+    }
+    context_ids = [
+        unit_id for unit_id in _strings(original.metadata.get("context_unit_ids"))
+        if unit_id not in previous_table_context
+    ]
+    for item in evidence_items:
+        context_ids.extend(_table_context_unit_ids(item, units_by_id))
     metadata["context_unit_ids"] = [
-        unit_id
-        for unit_id in _strings(original.metadata.get("context_unit_ids"))
+        unit_id for unit_id in _unique(context_ids)
         if unit_id not in source_unit_ids
     ]
     metadata["operations"] = _operations_from_evidence_items(evidence_items)
@@ -1564,16 +1611,27 @@ def _operations_from_evidence_items(items: list[EvidenceItem]) -> list[dict[str,
 def _source_text_from_evidence_items(
     items: list[EvidenceItem], units_by_id: dict[str, EvidenceUnit],
 ) -> str:
+    primary_ids = set(_item_source_unit_ids(items))
     return join_source_parts(
-        (_source_text_for_evidence_item(item, units_by_id), item) for item in items
+        (_source_text_for_evidence_item(
+            item, units_by_id, context_exclude_ids=primary_ids,
+        ), item) for item in items
     )
 
 
 def _source_text_for_evidence_item(
     item: EvidenceItem,
     units_by_id: dict[str, EvidenceUnit],
+    *,
+    context_exclude_ids: set[str] | None = None,
 ) -> str:
     if item.format == "structured_table" and isinstance(item.content, Mapping):
+        if set(_table_context_unit_ids(item, units_by_id)) - (context_exclude_ids or set()):
+            return _table_split_source_text(
+                item, _table_context_text(
+                    item, [], units_by_id, exclude_unit_ids=context_exclude_ids,
+                ), item.content["rows"],
+            )
         return _table_source_text(item.content)
 
     source_unit_ids = list(item.source_unit_ids)
